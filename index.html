@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>AeroDynamics Premium Simulator</title>
+    <style>
+        :root { --neon: #00ffcc; --bg: rgba(5, 15, 20, 0.85); }
+        * { box-sizing: border-box; touch-action: none; user-select: none; -webkit-user-select: none; }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Courier New', Courier, monospace; }
+        
+        #game-canvas { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; }
+        #hud-canvas { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+        
+        /* UI Screens */
+        .screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(8px); background: var(--bg); }
+        .hidden { display: none !important; }
+        .panel { border: 1px solid var(--neon); padding: 40px; border-radius: 8px; text-align: center; color: #fff; box-shadow: 0 0 40px rgba(0,255,204,0.15); max-width: 600px; background: rgba(0,0,0,0.5); }
+        h1 { color: var(--neon); letter-spacing: 4px; text-shadow: 0 0 20px var(--neon); font-size: 2.5rem; margin-top: 0; margin-bottom: 10px; }
+        p { color: #aaa; line-height: 1.6; margin-bottom: 30px; }
+        .danger { color: #ff3333; text-shadow: 0 0 20px #ff3333; }
+        
+        .controls-guide { background: rgba(0,0,0,0.5); padding: 20px; border-radius: 4px; line-height: 1.8; margin-bottom: 30px; font-size: 14px; text-align: left; border-left: 4px solid var(--neon); }
+        button { background: rgba(0,255,204,0.1); color: var(--neon); border: 2px solid var(--neon); padding: 15px 40px; font-size: 1.2rem; font-family: inherit; font-weight: bold; cursor: pointer; transition: 0.2s; text-transform: uppercase; border-radius: 4px; }
+        button:hover { background: var(--neon); color: #000; box-shadow: 0 0 20px var(--neon); }
+        #restart-btn { color: #ff3333; border-color: #ff3333; background: rgba(255,0,0,0.1); }
+        #restart-btn:hover { background: #ff3333; color: #fff; box-shadow: 0 0 20px #ff3333; }
+
+        #pause-btn { position: absolute; top: 20px; right: 20px; z-index: 60; color: var(--neon); font-size: 1.5rem; font-weight: bold; cursor: pointer; padding: 10px; border: 1px solid var(--neon); background: rgba(0,0,0,0.5); border-radius: 4px; display: none; }
+
+        /* Mobile Controls */
+        #mobile-ui { position: absolute; inset: 0; pointer-events: none; z-index: 50; display: none; }
+        .joystick-zone { position: absolute; bottom: 0; width: 50%; height: 60%; pointer-events: auto; }
+        #zone-left { left: 0; } #zone-right { right: 0; }
+        .joystick-base { position: absolute; bottom: 40px; width: 140px; height: 140px; border-radius: 50%; background: rgba(0,255,204,0.05); border: 2px solid rgba(0,255,204,0.2); pointer-events: none; }
+        #zone-left .joystick-base { left: 40px; } #zone-right .joystick-base { right: 40px; }
+        .joystick-stick { position: absolute; top: 50%; left: 50%; width: 60px; height: 60px; background: rgba(0,255,204,0.4); border-radius: 50%; transform: translate(-50%, -50%); border: 2px solid var(--neon); box-shadow: 0 0 15px rgba(0,255,204,0.3); pointer-events: none; transition: transform 0.05s linear; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <canvas id="game-canvas"></canvas>
+    <canvas id="hud-canvas"></canvas>
+    <div id="pause-btn">||</div>
+
+    <div id="start-screen" class="screen">
+        <div class="panel">
+            <h1>AERODYNAMICS</h1>
+            <p>Premium 6-DOF Flight Simulation</p>
+            <div class="controls-guide">
+                <strong>DESKTOP COMMANDS</strong><br>
+                [W]/[S] : Pitch Down/Up<br>
+                [A]/[D] : Roll Left/Right<br>
+                [Q]/[E] : Yaw Left/Right<br>
+                [SHIFT]/[CTRL] : Throttle Up/Down<br>
+                [ESC] : Pause Engine
+            </div>
+            <div class="controls-guide" id="mobile-hint" style="display:none;">
+                <strong>MOBILE COMMANDS</strong><br>
+                Left Stick : Throttle (Y) & Yaw (X)<br>
+                Right Stick : Pitch (Y) & Roll (X)<br>
+                <i>Throttle maintains position when released.</i>
+            </div>
+            <button id="start-btn">INITIATE TAKEOFF</button>
+        </div>
+    </div>
+
+    <div id="crash-screen" class="screen hidden">
+        <div class="panel">
+            <h1 class="danger">AIRCRAFT DESTROYED</h1>
+            <p>Catastrophic structural failure or controlled flight into terrain.</p>
+            <button id="restart-btn">REBOOT SYSTEMS</button>
+        </div>
+    </div>
+
+    <div id="pause-screen" class="screen hidden">
+        <div class="panel">
+            <h1>SIMULATION PAUSED</h1>
+            <button id="resume-btn">RESUME FLIGHT</button>
+        </div>
+    </div>
+
+    <div id="mobile-ui">
+        <div class="joystick-zone" id="zone-left">
+            <div class="joystick-base"><div class="joystick-stick" id="stick-left"></div></div>
+        </div>
+        <div class="joystick-zone" id="zone-right">
+            <div class="joystick-base"><div class="joystick-stick" id="stick-right"></div></div>
+        </div>
+    </div>
+
+    <script>
+        /* =========================================================
+           1. SHARED PROCEDURAL MATH (JS & GLSL SYNC)
+           ========================================================= */
+        function hash(x, y) {
+            const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453123;
+            return s - Math.floor(s);
+        }
+        function noise(x, y) {
+            const ix = Math.floor(x), iy = Math.floor(y);
+            const fx = x - ix, fy = y - iy;
+            const ux = fx * fx * (3.0 - 2.0 * fx), uy = fy * fy * (3.0 - 2.0 * fy);
+            const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+            return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+        }
+        function fbm(x, y) {
+            let v = 0.0, a = 0.5, f = 1.0;
+            for (let i = 0; i < 5; i++) { v += a * noise(x * f, y * f); f *= 2.0; a *= 0.5; }
+            return v;
+        }
+        function getTerrainHeight(x, z) {
+            let e = fbm(x * 0.0001, z * 0.0001);
+            e = Math.pow(e, 2.5); 
+            let h = Math.max(0.0, e * 4000.0 - 200.0);
+            
+            // Generate a 1.5km flat runway area at origin
+            const dist = Math.sqrt(x*x + z*z);
+            const runwayArea = 1.0 - Math.min(1.0, Math.max(0.0, (dist - 1000.0) / 1000.0));
+            return h * (1.0 - runwayArea) + 20.0 * runwayArea;
+        }
+
+        const glslNoise = `
+            float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453123); }
+            float noise(vec2 p) {
+                vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+                float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
+                return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+            }
+            float fbm(vec2 p) {
+                float v = 0.0, a = 0.5, f = 1.0;
+                for (int i = 0; i < 5; i++) { v += a * noise(p * f); f *= 2.0; a *= 0.5; }
+                return v;
+            }
+            float getElevation(vec2 p) {
+                float e = fbm(p * 0.0001);
+                e = pow(e, 2.5);
+                float h = max(0.0, e * 4000.0 - 200.0);
+                float dist = length(p);
+                float runwayArea = 1.0 - clamp((dist - 1000.0) / 1000.0, 0.0, 1.0);
+                return h * (1.0 - runwayArea) + 20.0 * runwayArea;
+            }
+        `;
+
+        /* =========================================================
+           2. AERODYNAMIC PHYSICS ENGINE
+           ========================================================= */
+        class FlightDynamics {
+            constructor() {
+                this.position = new THREE.Vector3(0, 21.5, 0); // Spawn on runway
+                this.velocity = new THREE.Vector3(0, 0, 0);
+                this.quaternion = new THREE.Quaternion();
+                this.angularVelocity = new THREE.Vector3();
+                this.crashed = false; this.isStalled = false;
+                
+                // F-16 Class Specifications
+                this.mass = 12000; this.wingArea = 35; this.wingSpan = 10; this.chord = 3.5;
+                this.I = new THREE.Vector3(30000, 60000, 80000); // Ixx, Iyy, Izz
+                this.maxThrust = 120000; this.rho = 1.225; this.gravity = 9.81;
+            }
+
+            update(dt, inputs) {
+                if (this.crashed) return;
+
+                const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.quaternion);
+                const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.quaternion);
+                const speed = this.velocity.length();
+                const vLocal = this.velocity.clone().applyQuaternion(this.quaternion.clone().invert());
+                
+                // Aerodynamic Vectors
+                const u = Math.max(0.1, -vLocal.z); 
+                const alpha = Math.atan2(-vLocal.y, u); // Angle of Attack
+                const beta = Math.atan2(-vLocal.x, u);  // Sideslip (Positive = wind from right)
+                const Q = 0.5 * this.rho * speed * speed; // Dynamic Pressure
+                const qS = Q * this.wingArea;
+
+                // Lift & Stall Calculation
+                const stallAngle = 0.28; // ~16 deg
+                let CL = 0, CD = 0.02;
+                if (Math.abs(alpha) <= stallAngle) {
+                    CL = alpha * 5.0 + 0.1; // +0.1 for wing camber
+                    this.isStalled = false;
+                } else {
+                    const stallExcess = Math.abs(alpha) - stallAngle;
+                    CL = Math.sign(alpha) * Math.max(0.0, stallAngle * 5.0 - stallExcess * 8.0);
+                    CD += Math.abs(alpha) * 0.8; // Massive drag spike
+                    this.isStalled = true;
+                }
+                CD += 0.05 * CL * CL; // Induced Drag
+
+                // Linear Forces
+                const lift = up.clone().multiplyScalar(qS * CL);
+                const dragDir = speed > 0.1 ? this.velocity.clone().normalize().negate() : fwd;
+                const drag = dragDir.multiplyScalar(qS * CD);
+                const thrust = fwd.clone().multiplyScalar(inputs.throttle * this.maxThrust);
+                const gravity = new THREE.Vector3(0, -this.gravity * this.mass, 0);
+
+                const forces = new THREE.Vector3().add(lift).add(drag).add(thrust).add(gravity);
+                this.velocity.add(forces.divideScalar(this.mass).multiplyScalar(dt));
+
+                // Ground Interaction & Physics
+                const groundY = getTerrainHeight(this.position.x, this.position.z);
+                if (this.position.y <= groundY + 1.5) {
+                    // Crash Detection
+                    if (this.velocity.y < -15 || Math.abs(alpha) > 0.4 || Math.abs(this.quaternion.x) > 0.3 || Math.abs(this.quaternion.z) > 0.3) {
+                        this.crashed = true; return;
+                    }
+                    
+                    this.position.y = groundY + 1.5;
+                    if (this.velocity.y < 0) this.velocity.y = 0;
+                    
+                    // Friction & Braking
+                    const friction = inputs.throttle > 0 ? 0.02 : 0.3;
+                    this.velocity.x *= (1.0 - friction * dt * 5.0);
+                    this.velocity.z *= (1.0 - friction * dt * 5.0);
+                    
+                    // Force orientation flat
+                    const euler = new THREE.Euler().setFromQuaternion(this.quaternion, 'YXZ');
+                    euler.x *= (1.0 - dt * 5.0); euler.z *= (1.0 - dt * 5.0);
+                    if (speed > 5.0) euler.y -= inputs.yaw * dt * 1.0; // Runway Steering
+                    this.quaternion.setFromEuler(euler);
+                    this.angularVelocity.set(0, 0, 0);
+                } else {
+                    // Angular Torques Integration
+                    let pTorque = inputs.pitch * qS * this.chord * 2.0; // Elevator
+                    let yTorque = -inputs.yaw * qS * this.wingSpan * 0.5; // Rudder
+                    let rTorque = -inputs.roll * qS * this.wingSpan * 1.5; // Aileron
+
+                    pTorque -= alpha * qS * this.chord * 1.5; // Pitch Stability
+                    yTorque -= beta * qS * this.wingSpan * 1.0; // Weathercock Stability
+                    rTorque += beta * qS * this.wingSpan * 0.5; // Dihedral Roll
+
+                    // Damping
+                    const damp = Math.max(10, speed) * 0.1;
+                    pTorque -= this.angularVelocity.x * qS * this.chord * damp;
+                    yTorque -= this.angularVelocity.y * qS * this.wingSpan * damp;
+                    rTorque -= this.angularVelocity.z * qS * this.wingSpan * damp;
+
+                    if (this.isStalled) {
+                        pTorque *= 0.2; yTorque *= 0.2; rTorque *= 0.2;
+                        pTorque -= Math.sign(alpha) * qS * this.chord * 3.0; // Auto nose-down drop
+                    }
+
+                    this.angularVelocity.x += (pTorque / this.I.x) * dt;
+                    this.angularVelocity.y += (yTorque / this.I.y) * dt;
+                    this.angularVelocity.z += (rTorque / this.I.z) * dt;
+
+                    const qw = new THREE.Quaternion(this.angularVelocity.x * dt * 0.5, this.angularVelocity.y * dt * 0.5, this.angularVelocity.z * dt * 0.5, 1.0).normalize();
+                    this.quaternion.multiply(qw).normalize();
+                }
+
+                this.position.add(this.velocity.clone().multiplyScalar(dt));
+            }
+        }
+        const physics = new FlightDynamics();
+
+        /* =========================================================
+           3. THREE.JS GRAPHICS & ENVIRONMENT
+           ========================================================= */
+        const canvas = document.getElementById('game-canvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x87ceeb, 0.00003);
+        const camera = new THREE.PerspectiveCamera(60, 1, 1, 150000);
+
+        // Lighting
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 0.6));
+        const dirLight = new THREE.DirectionalLight(0xffeedd, 1.0);
+        dirLight.position.set(0.5, 1, 0.5).normalize();
+        scene.add(dirLight);
+
+        // GPU Infinite Terrain
+        const terrainGeo = new THREE.PlaneGeometry(80000, 80000, 400, 400);
+        terrainGeo.rotateX(-Math.PI / 2);
+        const terrainMat = new THREE.ShaderMaterial({
+            extensions: { derivatives: true },
+            uniforms: { fogColor: { value: new THREE.Color(0x87ceeb) } },
+            vertexShader: `
+                varying vec3 vWorldPos; varying float vHeight;
+                ${glslNoise}
+                void main() {
+                    vec4 wPos = modelMatrix * vec4(position, 1.0);
+                    float h = getElevation(wPos.xz);
+                    wPos.y += h;
+                    vWorldPos = wPos.xyz; vHeight = wPos.y;
+                    gl_Position = projectionMatrix * viewMatrix * wPos;
+                }
+            `,
+            fragmentShader: `
+                #extension GL_OES_standard_derivatives : enable
+                varying vec3 vWorldPos; varying float vHeight; uniform vec3 fogColor;
+                void main() {
+                    vec3 dx = dFdx(vWorldPos); vec3 dz = dFdy(vWorldPos);
+                    vec3 normal = normalize(cross(dx, dz));
+                    vec3 lightDir = normalize(vec3(0.5, 1.0, 0.5));
+                    float diff = max(dot(normal, lightDir), 0.1);
+                    
+                    vec3 color;
+                    if (vHeight < 22.0) { color = vec3(0.1, 0.25, 0.5); }
+                    else if (vHeight < 50.0) { color = mix(vec3(0.7, 0.65, 0.4), vec3(0.2, 0.4, 0.15), (vHeight - 22.0)/28.0); }
+                    else if (vHeight < 1000.0) { color = vec3(0.2, 0.4, 0.15); if (normal.y < 0.6) color = vec3(0.4); }
+                    else if (vHeight < 2000.0) { color = mix(vec3(0.2, 0.4, 0.15), vec3(0.9, 0.95, 1.0), (vHeight - 1000.0)/1000.0); if (normal.y < 0.7) color = vec3(0.4); }
+                    else { color = vec3(0.9, 0.95, 1.0); if (normal.y < 0.5) color = vec3(0.4); }
+                    
+                    if (length(vWorldPos.xz) < 1500.0 && vHeight < 25.0) {
+                        color = vec3(0.2); if (abs(vWorldPos.x) < 2.0 && mod(vWorldPos.z, 40.0) < 20.0) color = vec3(0.9);
+                    }
+                    
+                    vec3 finalColor = color * (diff * 0.8 + 0.2);
+                    float fogFactor = smoothstep(10000.0, 45000.0, length(cameraPosition - vWorldPos));
+                    gl_FragColor = vec4(mix(finalColor, fogColor, fogFactor), 1.0);
+                }
+            `
+        });
+        const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+        scene.add(terrain);
+
+        // Volumetric Instanced Clouds
+        const cloudCount = 400;
+        const clouds = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(300, 1), new THREE.MeshLambertMaterial({color: 0xffffff, transparent: true, opacity: 0.7}), cloudCount);
+        const cDummy = new THREE.Object3D(), cloudPos = [];
+        for(let i=0; i<cloudCount; i++) {
+            cloudPos.push(new THREE.Vector3((Math.random()-0.5)*60000, 3000+Math.random()*4000, (Math.random()-0.5)*60000));
+            cDummy.scale.set(1+Math.random()*2, 0.5, 1+Math.random()*2); cDummy.rotation.y = Math.random()*Math.PI;
+        }
+        scene.add(clouds);
+
+        /* =========================================================
+           4. AIRCRAFT ASSEMBLY & PARTICLES
+           ========================================================= */
+        const aircraft = new THREE.Group();
+        const matBody = new THREE.MeshStandardMaterial({color: 0xe0e0e0, roughness: 0.3, metalness: 0.6});
+        const matDark = new THREE.MeshStandardMaterial({color: 0x222222, roughness: 0.5, metalness: 0.8});
+
+        const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, 14, 16).rotateX(Math.PI/2), matBody); aircraft.add(fuselage);
+        const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.7, 4, 16).rotateX(Math.PI/2).translate(0, 0, -9), matDark); aircraft.add(nose);
+        const cockpit = new THREE.Mesh(new THREE.CapsuleGeometry(0.5, 2.5, 8, 16).rotateX(Math.PI/2).translate(0, 0.8, -4), new THREE.MeshStandardMaterial({color: 0x050505, roughness: 0, metalness: 1})); aircraft.add(cockpit);
+        
+        const wingGeo = new THREE.BoxGeometry(14, 0.15, 4);
+        const wP = wingGeo.attributes.position.array;
+        for(let i=0; i<wP.length; i+=3) { wP[i+2] += Math.abs(wP[i])*0.6; wP[i] *= (1.0 - Math.abs(wP[i+2])*0.05); }
+        wingGeo.computeVertexNormals();
+        aircraft.add(new THREE.Mesh(wingGeo, matBody).translateZ(1));
+
+        const vStabGeo = new THREE.BoxGeometry(0.15, 3, 3);
+        const vP = vStabGeo.attributes.position.array;
+        for(let i=0; i<vP.length; i+=3) { if(vP[i+1]>0) vP[i+2] += vP[i+1]*0.8; }
+        vStabGeo.computeVertexNormals();
+        aircraft.add(new THREE.Mesh(vStabGeo, matDark).translateY(1.5).translateZ(5.5));
+
+        const hStabGeo = new THREE.BoxGeometry(5, 0.1, 2);
+        const hP = hStabGeo.attributes.position.array;
+        for(let i=0; i<hP.length; i+=3) { if(Math.abs(hP[i])>0.5) hP[i+2] += Math.abs(hP[i])*0.6; }
+        hStabGeo.computeVertexNormals();
+        aircraft.add(new THREE.Mesh(hStabGeo, matBody).translateY(0.2).translateZ(5.5));
+        
+        aircraft.add(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, 2, 16).rotateX(Math.PI/2).translate(0, 0, 7), matDark));
+        scene.add(aircraft);
+
+        // Afterburner Particles
+        const pCount = 200, pGeo = new THREE.BufferGeometry();
+        const pPos = new Float32Array(pCount * 3), pLife = new Float32Array(pCount);
+        for(let i=0; i<pCount; i++) { pPos[i*3]=100000; pLife[i]=0; }
+        pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('life', new THREE.BufferAttribute(pLife, 1));
+        
+        const pMat = new THREE.ShaderMaterial({
+            uniforms: { c1: { value: new THREE.Color(0x33bfff) }, c2: { value: new THREE.Color(0xffaa00) } },
+            vertexShader: `attribute float life; varying float vL; void main() { vL=life; vec4 mvP=modelViewMatrix*vec4(position,1.0); gl_PointSize=(1.0-life)*40.0*(100.0/-mvP.z); gl_Position=projectionMatrix*mvP; }`,
+            fragmentShader: `uniform vec3 c1; uniform vec3 c2; varying float vL; void main() { vec2 p=gl_PointCoord-vec2(0.5); if(length(p)>0.5) discard; gl_FragColor=vec4(mix(c1,c2,vL), (1.0-vL)*0.5); }`,
+            transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+        });
+        const particles = new THREE.Points(pGeo, pMat); scene.add(particles);
+
+        /* =========================================================
+           5. HUD OVERLAY ENGINE (2D CANVAS)
+           ========================================================= */
+        const hudC = document.getElementById('hud-canvas'), ctx = hudC.getContext('2d');
+        let dpr = window.devicePixelRatio || 1;
+
+        function resize() {
+            camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            hudC.width = window.innerWidth * dpr; hudC.height = window.innerHeight * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        window.addEventListener('resize', resize); resize();
+
+        function renderHUD(pitch, roll, hdg, spd, alt, thr, stall) {
+            const w = window.innerWidth, h = window.innerHeight, cx = w/2, cy = h/2;
+            ctx.clearRect(0, 0, w, h);
+            ctx.strokeStyle = '#00ffcc'; ctx.fillStyle = '#00ffcc'; ctx.lineWidth = 2; ctx.font = 'bold 14px "Courier New"';
+
+            // Center Reticle
+            ctx.beginPath(); ctx.moveTo(cx-30, cy); ctx.lineTo(cx-10, cy); ctx.moveTo(cx+30, cy); ctx.lineTo(cx+10, cy); ctx.moveTo(cx, cy-30); ctx.lineTo(cx, cy-10); ctx.stroke();
+
+            // Artificial Horizon (Pitch/Roll)
+            ctx.save(); ctx.translate(cx, cy); ctx.rotate(-roll); ctx.translate(0, pitch * 8); // 8px per degree
+            for (let i = -90; i <= 90; i += 10) {
+                if (i === 0) { ctx.beginPath(); ctx.moveTo(-150, 0); ctx.lineTo(150, 0); ctx.stroke(); continue; }
+                const y = -i * 8; if (y < -cy+60 || y > cy-60) continue;
+                const lw = (i%30===0) ? 60 : 40;
+                ctx.beginPath(); if(i<0) ctx.setLineDash([8,6]); ctx.moveTo(-lw, y); ctx.lineTo(-20, y); ctx.moveTo(lw, y); ctx.lineTo(20, y);
+                if(i>0){ ctx.moveTo(-lw, y); ctx.lineTo(-lw, y+10); ctx.moveTo(lw, y); ctx.lineTo(lw, y+10); } 
+                else { ctx.moveTo(-lw, y); ctx.lineTo(-lw, y-10); ctx.moveTo(lw, y); ctx.lineTo(lw, y-10); }
+                ctx.stroke(); ctx.setLineDash([]);
+                ctx.textAlign='right'; ctx.textBaseline='middle'; ctx.fillText(Math.abs(i), -lw-10, y); ctx.textAlign='left'; ctx.fillText(Math.abs(i), lw+10, y);
+            }
+            ctx.restore();
+
+            // Heading Tape
+            ctx.save(); ctx.beginPath(); ctx.rect(cx-150, 20, 300, 40); ctx.clip();
+            ctx.fillStyle = 'rgba(0,10,15,0.5)'; ctx.fillRect(cx-150, 20, 300, 40); ctx.fillStyle = '#00ffcc';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+            for (let i = Math.floor(hdg-40); i <= Math.ceil(hdg+40); i++) {
+                if(i%5===0){
+                    const x = cx + (i-hdg)*4; let dH = (i%360+360)%360;
+                    if(i%10===0){ ctx.beginPath(); ctx.moveTo(x,20); ctx.lineTo(x,30); ctx.stroke(); ctx.fillText(dH===0?'N':dH===90?'E':dH===180?'S':dH===270?'W':dH.toString().padStart(3,'0'), x, 35); } 
+                    else { ctx.beginPath(); ctx.moveTo(x,20); ctx.lineTo(x,25); ctx.stroke(); }
+                }
+            }
+            ctx.restore(); ctx.beginPath(); ctx.moveTo(cx,60); ctx.lineTo(cx-8,70); ctx.lineTo(cx+8,70); ctx.fill();
+
+            // Value Tapes function
+            const drawTape = (x, val, lbl, pMul, step, isL) => {
+                ctx.save(); ctx.beginPath(); ctx.rect(x, cy-150, 60, 300); ctx.clip();
+                ctx.fillStyle = 'rgba(0,10,15,0.5)'; ctx.fillRect(x, cy-150, 60, 300); ctx.fillStyle = '#00ffcc'; ctx.textAlign = isL?'right':'left'; ctx.textBaseline='middle';
+                for (let i = Math.floor(val-step*5); i <= Math.ceil(val+step*5); i+=step/2) {
+                    if(i<0) continue; const y = cy - (i-val)*pMul;
+                    ctx.beginPath(); ctx.moveTo(isL?x+60:x, y); ctx.lineTo(isL?x+50:x+10, y); ctx.stroke();
+                    if(i%step===0) ctx.fillText(i.toString(), isL?x+45:x+15, y);
+                }
+                ctx.restore(); ctx.fillStyle='#000'; ctx.fillRect(x-10, cy-15, 80, 30); ctx.strokeRect(x-10, cy-15, 80, 30);
+                ctx.fillStyle='#00ffcc'; ctx.textAlign='center'; ctx.fillText(Math.round(val), x+30, cy); ctx.fillText(lbl, x+30, cy-165);
+            };
+            drawTape(30, spd, "KTS", 3, 10, true);
+            drawTape(w-90, alt, "FT", 0.2, 100, false);
+
+            ctx.textAlign='left'; ctx.fillText(`THR: ${Math.round(thr*100)}%`, 40, h-40);
+            if (stall) { ctx.fillStyle = '#ff3333'; ctx.font = 'bold 24px "Courier New"'; ctx.textAlign='center'; if (Date.now()%500<250) ctx.fillText("STALL WARNING", cx, cy-80); }
+        }
+
+        /* =========================================================
+           6. INPUT MANAGER (DESKTOP + MULTI-TOUCH)
+           ========================================================= */
+        const keys = {}; window.addEventListener('keydown', e => keys[e.code] = true); window.addEventListener('keyup', e => keys[e.code] = false);
+        const inputs = { pitch: 0, roll: 0, yaw: 0, throttle: 0.5 };
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+        
+        if (isMobile) {
+            document.getElementById('mobile-ui').style.display = 'block';
+            document.getElementById('mobile-hint').style.display = 'block';
+            
+            const tState = { l: { act: false, id: null, ox:0, oy:0, x:0, y:0 }, r: { act: false, id: null, ox:0, oy:0, x:0, y:0 } };
+            const m = 60; // Max throw
+            
+            const bindStick = (zoneId, stickId, isLeft) => {
+                const z = document.getElementById(zoneId), s = document.getElementById(stickId);
+                if(isLeft) s.style.transform = `translate(-50%, ${m}px)`; // Throttle down start
+                
+                z.addEventListener('pointerdown', e => {
+                    e.preventDefault(); const t = isLeft ? tState.l : tState.r;
+                    if(t.act) return; t.act = true; t.id = e.pointerId; z.setPointerCapture(e.pointerId);
+                    const rect = z.getBoundingClientRect(); t.ox = rect.left+rect.width/2; t.oy = rect.top+rect.height/2;
+                    upd(e);
+                });
+                const upd = e => {
+                    const t = isLeft ? tState.l : tState.r; if(!t.act || t.id !== e.pointerId) return;
+                    let dx = e.clientX-t.ox, dy = e.clientY-t.oy;
+                    if(!isLeft) { const d = Math.hypot(dx,dy); if(d>m){dx=dx/d*m; dy=dy/d*m;} } 
+                    else { dx=Math.max(-m, Math.min(m, dx)); dy=Math.max(-m, Math.min(m, dy)); inputs.throttle = 0.5 - (dy/m)*0.5; }
+                    t.x = dx/m; t.y = dy/m; s.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+                };
+                z.addEventListener('pointermove', upd);
+                const end = e => {
+                    const t = isLeft ? tState.l : tState.r; if(!t.act || t.id !== e.pointerId) return;
+                    t.act = false; t.id = null; t.x = 0;
+                    if(isLeft) { s.style.transform = `translate(-50%, calc(-50% + ${t.y*m}px))`; } 
+                    else { t.y = 0; s.style.transform = `translate(-50%, -50%)`; }
+                };
+                z.addEventListener('pointerup', end); z.addEventListener('pointercancel', end);
+            };
+            bindStick('zone-left', 'stick-left', true); bindStick('zone-right', 'stick-right', false);
+            
+            window.processInputs = () => { inputs.pitch = tState.r.y; inputs.roll = tState.r.x; inputs.yaw = tState.l.x; };
+        } else {
+            window.processInputs = (dt) => {
+                inputs.pitch = (keys['KeyS']?1:0) - (keys['KeyW']?1:0);
+                inputs.roll = (keys['KeyD']?1:0) - (keys['KeyA']?1:0);
+                inputs.yaw = (keys['KeyE']?1:0) - (keys['KeyQ']?1:0);
+                if(keys['ShiftLeft']) inputs.throttle = Math.min(1.0, inputs.throttle + 0.5*dt);
+                if(keys['ControlLeft']) inputs.throttle = Math.max(0.0, inputs.throttle - 0.5*dt);
+            };
+        }
+
+        /* =========================================================
+           7. AUDIO ENGINE
+           ========================================================= */
+        class AudioEngine {
+            constructor() {
+                this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination);
+                
+                this.eOsc = this.ctx.createOscillator(); this.eOsc.type = 'sawtooth';
+                this.eFilt = this.ctx.createBiquadFilter(); this.eFilt.type = 'lowpass';
+                this.eGain = this.ctx.createGain(); this.eOsc.connect(this.eFilt); this.eFilt.connect(this.eGain); this.eGain.connect(this.master);
+                this.eOsc.start();
+                
+                const bs = this.ctx.sampleRate; const b = this.ctx.createBuffer(1, bs, bs); const d = b.getChannelData(0);
+                for(let i=0; i<bs; i++) d[i] = Math.random()*2-1;
+                this.wSrc = this.ctx.createBufferSource(); this.wSrc.buffer = b; this.wSrc.loop = true;
+                this.wFilt = this.ctx.createBiquadFilter(); this.wFilt.type = 'lowpass';
+                this.wGain = this.ctx.createGain(); this.wSrc.connect(this.wFilt); this.wFilt.connect(this.wGain); this.wGain.connect(this.master);
+                this.wSrc.start();
+            }
+            update(thr, spd) {
+                if(this.ctx.state === 'suspended') this.ctx.resume();
+                const t = this.ctx.currentTime;
+                this.eOsc.frequency.setTargetAtTime(60 + thr*100 + spd*0.3, t, 0.1);
+                this.eFilt.frequency.setTargetAtTime(400 + thr*1000, t, 0.1);
+                this.eGain.gain.setTargetAtTime(0.05 + thr*0.2, t, 0.1);
+                this.wFilt.frequency.setTargetAtTime(100 + spd*5, t, 0.1);
+                this.wGain.gain.setTargetAtTime(Math.min(0.5, (spd*spd)/40000), t, 0.1);
+            }
+        }
+
+        /* =========================================================
+           8. MAIN LOOP & GAME STATE
+           ========================================================= */
+        const state = { playing: false, paused: false, lastTime: 0 };
+        let audio; let pIdx = 0;
+
+        document.getElementById('start-btn').addEventListener('click', () => {
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('pause-btn').style.display = 'block';
+            audio = new AudioEngine();
+            state.playing = true; state.lastTime = performance.now(); requestAnimationFrame(loop);
+        });
+
+        document.getElementById('restart-btn').addEventListener('click', () => {
+            document.getElementById('crash-screen').classList.add('hidden');
+            document.getElementById('pause-btn').style.display = 'block';
+            physics.position.set(0, 21.5, 0); physics.velocity.set(0,0,0); physics.angularVelocity.set(0,0,0); physics.quaternion.identity();
+            physics.crashed = false; inputs.throttle = 0.5;
+            if(isMobile) document.getElementById('stick-left').style.transform = `translate(-50%, 0px)`;
+            state.playing = true; state.lastTime = performance.now(); requestAnimationFrame(loop);
+        });
+
+        document.getElementById('pause-btn').addEventListener('click', () => {
+            state.paused = true; document.getElementById('pause-screen').classList.remove('hidden'); document.getElementById('pause-btn').style.display='none';
+            if(audio) audio.master.gain.value = 0;
+        });
+        document.getElementById('resume-btn').addEventListener('click', () => {
+            state.paused = false; document.getElementById('pause-screen').classList.add('hidden'); document.getElementById('pause-btn').style.display='block';
+            if(audio) audio.master.gain.value = 1; state.lastTime = performance.now(); requestAnimationFrame(loop);
+        });
+        window.addEventListener('keydown', e => { if(e.code==='Escape' && state.playing) document.getElementById('pause-btn').click(); });
+
+        function loop() {
+            if(!state.playing || state.paused) return;
+            requestAnimationFrame(loop);
+
+            const now = performance.now();
+            const dt = Math.min((now - state.lastTime)/1000, 0.05); // Crucial Tab Suspension Clamp
+            state.lastTime = now;
+
+            window.processInputs(dt);
+            physics.update(dt, inputs);
+
+            if(physics.crashed) {
+                state.playing = false; document.getElementById('crash-screen').classList.remove('hidden'); document.getElementById('pause-btn').style.display='none';
+                if(audio) { audio.eGain.gain.value = 0; audio.wGain.gain.value = 0; } return;
+            }
+
+            // Sync Visuals
+            aircraft.position.copy(physics.position); aircraft.quaternion.copy(physics.quaternion);
+            terrain.position.x = Math.floor(camera.position.x / 200) * 200; terrain.position.z = Math.floor(camera.position.z / 200) * 200;
+            dirLight.position.copy(physics.position).add(new THREE.Vector3(1000, 2000, 1000));
+
+            // Cloud Wrap
+            for(let i=0; i<cloudCount; i++) {
+                let cp = cloudPos[i], w = false;
+                if(cp.x - camera.position.x > 30000){ cp.x-=60000; w=true; } else if(cp.x - camera.position.x < -30000){ cp.x+=60000; w=true; }
+                if(cp.z - camera.position.z > 30000){ cp.z-=60000; w=true; } else if(cp.z - camera.position.z < -30000){ cp.z+=60000; w=true; }
+                if(w) { cDummy.position.copy(cp); cDummy.updateMatrix(); clouds.setMatrixAt(i, cDummy.matrix); clouds.instanceMatrix.needsUpdate=true; }
+            }
+
+            // Particles
+            if(inputs.throttle > 0.1) {
+                const em = Math.floor(inputs.throttle * 5); const off = new THREE.Vector3(0,0,8).applyQuaternion(physics.quaternion);
+                for(let i=0; i<em; i++) {
+                    const l = physics.position.clone().add(off);
+                    pPos[pIdx*3]=l.x+(Math.random()-0.5); pPos[pIdx*3+1]=l.y+(Math.random()-0.5); pPos[pIdx*3+2]=l.z+(Math.random()-0.5);
+                    pLife[pIdx] = 0; pIdx = (pIdx+1)%pCount;
+                }
+            }
+            for(let i=0; i<pCount; i++) { pLife[i] += dt*3.0; if(pLife[i]>1) pPos[i*3]=100000; }
+            pGeo.attributes.position.needsUpdate=true; pGeo.attributes.life.needsUpdate=true;
+
+            // Smooth Cinematic Camera Slerp
+            const cSpd = physics.velocity.length();
+            const relPos = new THREE.Vector3(0, 5, 25);
+            if(cSpd>50) { const sh=(cSpd-50)*0.002; relPos.x+=(Math.random()-0.5)*sh; relPos.y+=(Math.random()-0.5)*sh; }
+            const tCamPos = relPos.applyQuaternion(physics.quaternion).add(physics.position);
+            camera.position.lerp(tCamPos, 5.0*dt);
+            
+            const gH = getTerrainHeight(camera.position.x, camera.position.z); if(camera.position.y < gH+2) camera.position.y = gH+2;
+            
+            const m = new THREE.Matrix4().lookAt(camera.position, new THREE.Vector3(0,0,-50).applyQuaternion(physics.quaternion).add(physics.position), new THREE.Vector3(0,1,0).applyQuaternion(physics.quaternion));
+            camera.quaternion.slerp(new THREE.Quaternion().setFromRotationMatrix(m), 8.0*dt);
+
+            if(audio) audio.update(inputs.throttle, cSpd);
+
+            // HUD Extraction
+            const euler = new THREE.Euler().setFromQuaternion(physics.quaternion, 'YXZ');
+            const pitchDeg = euler.x * (180/Math.PI); const rollRad = euler.z;
+            const fwd = new THREE.Vector3(0,0,-1).applyQuaternion(physics.quaternion);
+            let hdg = Math.atan2(-fwd.x, -fwd.z) * (180/Math.PI); if(hdg<0) hdg+=360;
+
+            renderHUD(pitchDeg, rollRad, hdg, cSpd * 1.94384, physics.position.y * 3.28084, inputs.throttle, physics.isStalled);
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
